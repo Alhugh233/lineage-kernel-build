@@ -54,10 +54,15 @@ jobs:
       BAKASU_REF: ${{ inputs.bakasu_ref || '' }}
       CLANG_VERSION: ${{ inputs.clang_version || 'r563880c' }}
       CLANG_BRANCH: ${{ inputs.clang_branch || 'android16-qpr2-release' }}
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 5G
+      CCACHE_COMPILERCHECK: content
+      CCACHE_NOHASHDIR: "true"
+      CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
 
     steps:
       - name: Checkout workflow repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Free disk space
         shell: bash
@@ -85,14 +90,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison flex libelf-dev libssl-dev libncurses-dev \
+            bc bison flex libelf-dev libssl-dev libncurses-dev ccache \
             rsync cpio zip unzip zstd lz4 python3 perl swig \
             libdw-dev dwarves device-tree-compiler \
             binutils-aarch64-linux-gnu build-essential
           pahole --version
 
       - name: Checkout kernel
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ${{ env.KERNEL_REPOSITORY }}
           ref: ${{ env.KERNEL_REF }}
@@ -102,7 +107,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Checkout kernel modules
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ${{ env.KERNEL_MODULES_REPOSITORY }}
           ref: ${{ env.KERNEL_MODULES_REF }}
@@ -119,6 +124,14 @@ jobs:
             git -C kernel/KernelSU checkout --detach FETCH_HEAD
           fi
           git -C kernel/KernelSU log -1 --oneline
+
+      - name: Restore ccache
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ runner.os }}-${{ env.CLANG_VERSION }}-${{ hashFiles('kernel/arch/arm64/configs/gki_defconfig', 'kernel/arch/arm64/configs/vendor/pineapple_GKI.config', 'kernel/arch/arm64/configs/vendor/oplus/pineapple_GKI.config', 'kernel/include/linux/sched.h') }}
+          restore-keys: |
+            ccache-${{ runner.os }}-${{ env.CLANG_VERSION }}-
 
       - name: Remove GKI protected exports list
         shell: bash
@@ -149,7 +162,7 @@ jobs:
 
       - name: Restore clang
         id: clang-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/clang
           key: clang-${{ env.CLANG_VERSION }}-${{ env.CLANG_BRANCH }}-v1
@@ -206,15 +219,15 @@ jobs:
             O=out
             ARCH=arm64
             LLVM=1
-            CC=clang
+            "CC=ccache clang"
             LD=ld.lld
             AR=llvm-ar
             NM=llvm-nm
             OBJCOPY=llvm-objcopy
             OBJDUMP=llvm-objdump
             STRIP=llvm-strip
-            HOSTCC=clang
-            HOSTCXX=clang++
+            "HOSTCC=ccache clang"
+            "HOSTCXX=ccache clang++"
             HOSTLD=ld.lld
             CROSS_COMPILE=aarch64-linux-gnu-
             KCFLAGS=-Wno-error
@@ -234,6 +247,7 @@ jobs:
 
           test -s out/arch/arm64/boot/Image
           ls -lh out/arch/arm64/boot/Image
+          ccache -s
           cat "$GITHUB_WORKSPACE/kernel-release.txt"
 
       - name: Package AnyKernel3
@@ -242,6 +256,7 @@ jobs:
           set -euo pipefail
           VERSION="$(cat kernel-release.txt)"
           OUT="AnyKernel3_BakaSU_Droidspaces_audi_${VERSION}.zip"
+          echo "AK3_ZIP=$OUT" >> "$GITHUB_ENV"
 
           git init ak3
           cd ak3
@@ -264,17 +279,19 @@ jobs:
           ls -lh "$OUT"
 
       - name: Upload AnyKernel3
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: AnyKernel3-BakaSU-Droidspaces-audi
-          path: AnyKernel3_*.zip
+          name: ${{ env.AK3_ZIP }}
+          path: ${{ env.AK3_ZIP }}
+          archive: false
           if-no-files-found: error
           retention-days: 14
 
       - name: Upload kernel config
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: kernel-config
+          name: kernel-config.txt
           path: kernel-config.txt
+          archive: false
           if-no-files-found: error
           retention-days: 14
